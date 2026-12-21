@@ -14,6 +14,11 @@ services:
     image: ghcr.io/gnzsnz/ib-gateway:stable
     container_name: ib-gateway-paper
     restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     environment:
       TWS_USERID: "${TWS_USERID:-}"
       TWS_PASSWORD: "${TWS_PASSWORD:-}"
@@ -33,6 +38,13 @@ services:
       dockerfile: Dockerfile
     container_name: ibkr-paper
     restart: unless-stopped
+    logging:
+      # Plafond obligatoire : sans lui, un superviseur qui spammait 502 en boucle
+      # pendant une panne du Gateway a écrit 163 GB de json-file en 35 h (20-21 déc. 2026).
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     depends_on:
       - ib-gateway-paper
     network_mode: "${FUTURES_NETWORK_MODE:-host}"
@@ -78,6 +90,11 @@ services:
     container_name: ib-gateway-live
     profiles: ["live"]
     restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     environment:
       TWS_USERID: "${TWS_LIVE_USERID:-${TWS_USERID:-}}"
       TWS_PASSWORD: "${TWS_LIVE_PASSWORD:-${TWS_PASSWORD:-}}"
@@ -98,6 +115,11 @@ services:
     container_name: ibkr-live
     profiles: ["live"]
     restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "3"
     depends_on:
       - ib-gateway-live
     network_mode: "${FUTURES_NETWORK_MODE:-host}"

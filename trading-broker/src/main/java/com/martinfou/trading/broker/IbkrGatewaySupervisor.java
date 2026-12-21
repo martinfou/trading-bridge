@@ -35,6 +35,8 @@ public final class IbkrGatewaySupervisor implements AutoCloseable {
     private volatile Instant lastHeartbeatAck = Instant.now();
     private long currentBackoffDelay = INITIAL_RECONNECT_DELAY_SECONDS;
     private ScheduledFuture<?> heartbeatTask;
+    /** Une seule chaîne de reconnexion en vol à la fois (voir scheduleReconnect). */
+    private ScheduledFuture<?> reconnectTask;
 
     public IbkrGatewaySupervisor(
         Runnable connectAction,
@@ -116,6 +118,7 @@ public final class IbkrGatewaySupervisor implements AutoCloseable {
             if (isLive) {
                 connected = true;
                 currentBackoffDelay = INITIAL_RECONNECT_DELAY_SECONDS;
+                cancelPendingReconnect();
                 onHeartbeatAck();
             } else {
                 log.warn("IBKR socket disconnected or unresponsive. Triggering reconnect sequence...");
@@ -139,13 +142,31 @@ public final class IbkrGatewaySupervisor implements AutoCloseable {
 
     private synchronized void scheduleReconnect() {
         if (!running) return;
+        if (reconnectTask != null && !reconnectTask.isDone()) {
+            // Sans ce garde, chaque heartbeat (30 s) empilait une chaîne de reconnexion
+            // supplémentaire pendant une panne du Gateway : les chaînes s'ajoutaient et
+            // chacune re-tentait toutes les 60 s, soit des dizaines de tentatives par
+            // seconde. Panne IB Gateway du 20-21 déc. 2026 : 163 GB de json-file en 35 h
+            // (disque / à 96 %). Une seule chaîne = 4 lignes par minute.
+            return;
+        }
         log.info("Scheduling IBKR reconnect in {} seconds...", currentBackoffDelay);
-        scheduler.schedule(this::attemptConnection, currentBackoffDelay, TimeUnit.SECONDS);
+        reconnectTask = scheduler.schedule(this::attemptConnection, currentBackoffDelay, TimeUnit.SECONDS);
         currentBackoffDelay = Math.min(currentBackoffDelay * 2, MAX_RECONNECT_DELAY_SECONDS);
+    }
+
+    /** Annule la chaîne de reconnexion en vol : la connexion est revenue par le heartbeat. */
+    private synchronized void cancelPendingReconnect() {
+        if (reconnectTask != null) {
+            reconnectTask.cancel(false);
+            reconnectTask = null;
+        }
     }
 
     private synchronized void attemptConnection() {
         if (!running) return;
+        // La tâche en cours n'est plus « en vol » : le prochain échec doit pouvoir replanifier.
+        reconnectTask = null;
         try {
             log.info("Attempting connection to IB Gateway...");
             connectAction.run();
